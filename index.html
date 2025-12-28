@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Dominó Seguro</title>
+<script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+<style>
+    :root { --bg-color: #0d4412; --tile-bg: #ffffff; --text-color: #000; }
+    body { font-family: sans-serif; background-color: var(--bg-color); color: white; margin: 0; overflow: hidden; touch-action: none; }
+    
+    .screen { display: none; height: 100vh; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+    .active { display: flex; }
+    
+    /* Botões e Inputs */
+    input, button { font-size: 1rem; padding: 12px; margin: 8px 0; border-radius: 8px; border: none; width: 85%; max-width: 320px; outline: none; }
+    input { text-align: center; color: #333; }
+    button { background: #ffca28; color: #333; font-weight: bold; cursor: pointer; box-shadow: 0 4px #c79100; text-transform: uppercase; }
+    button:active { transform: translateY(3px); box-shadow: 0 1px; }
+
+    /* Layout do Jogo */
+    #game-ui { justify-content: flex-start; padding: 0; position: relative; width: 100vw; height: 100vh; }
+    
+    /* Barra Superior */
+    #status-bar { 
+        background: rgba(0,0,0,0.9); width: 100%; padding: 8px 0; font-size: 0.9rem; z-index: 500; 
+        position: fixed; top: 0; display: flex; flex-direction: column; gap: 5px;
+        box-shadow: 0 2px 5px rgba(0,0,0,0.5);
+    }
+    #debug-msg { color: #ffeb3b; font-size: 0.8rem; font-family: monospace; }
+
+    /* ÁREA DO TABULEIRO */
+    #table-area { 
+        width: 100%; height: 100%; 
+        position: relative; overflow: hidden; 
+        background-color: var(--bg-color);
+        /* Grid para ajudar visualmente (opcional) */
+        background-image: radial-gradient(#ffffff11 1px, transparent 1px);
+        background-size: 20px 20px;
+    }
+    
+    #board-layer {
+        position: absolute;
+        top: 50%; left: 50%; /* Centro da tela */
+        width: 0; height: 0; /* Ponto zero */
+        overflow: visible;
+        transition: transform 0.3s ease-out;
+        z-index: 10;
+    }
+
+    /* Mão do Jogador */
+    #hand-area { 
+        position: fixed; bottom: 0; left: 0; width: 100%; height: 110px; 
+        background: rgba(0,0,0,0.85); 
+        display: flex; align-items: center; overflow-x: auto; 
+        padding: 10px; box-sizing: border-box; z-index: 500;
+        border-top: 2px solid #ffca28;
+    }
+
+    #action-container { position: fixed; bottom: 120px; right: 20px; z-index: 501; display: none; }
+    #btn-action { width: auto; padding: 10px 20px; background: #ff5722; color: white; border-radius: 50px; }
+
+    /* --- PEÇA DE DOMINÓ (Alta Visibilidade) --- */
+    .tile {
+        width: 40px; height: 80px; 
+        background-color: var(--tile-bg);
+        border-radius: 4px;
+        box-shadow: 2px 2px 5px rgba(0,0,0,0.5);
+        display: flex; flex-direction: column;
+        justify-content: space-between;
+        position: absolute; 
+        transform-origin: center center;
+        cursor: pointer;
+        border: 2px solid #333; /* Borda escura para contraste */
+        box-sizing: border-box;
+    }
+    
+    .tile::after { content: ''; position: absolute; top: 50%; left: 5%; right: 5%; height: 2px; background: #000; }
+    
+    .face {
+        width: 100%; height: 50%;
+        display: flex; align-items: center; justify-content: center;
+        font-size: 28px; font-weight: bold; color: black;
+    }
+    
+    /* Cores para os números */
+    .n0 { color: #ccc; } 
+    .n1 { color: #007bff; } .n2 { color: #28a745; }
+    .n3 { color: #dc3545; } .n4 { color: #fd7e14; }
+    .n5 { color: #6f42c1; } .n6 { color: #000000; }
+
+    /* Peça na mão */
+    .hand-tile { 
+        position: relative; margin: 0 8px; transform: none !important; flex-shrink: 0; 
+        background: #fff; border: 2px solid #555;
+    }
+    .valid-move { border: 4px solid #ffca28 !important; transform: translateY(-15px) !important; }
+
+    #modal { position: fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.9); display:none; justify-content:center; align-items:center; z-index:999; }
+    #modal-content { background:white; color:black; padding:30px; border-radius:15px; text-align:center; width: 85%; }
+</style>
+</head>
+<body>
+
+<div id="screen-menu" class="screen active">
+    <h1>DOMINÓ ONLINE</h1>
+    <div id="host-controls">
+        <input type="text" id="host-name" placeholder="Seu Nome" maxlength="10">
+        <button onclick="criarSala()">CRIAR SALA</button>
+    </div>
+    <div id="join-controls" style="display:none;">
+        <p style="color:#ffca28; font-weight:bold;" id="room-id-display"></p>
+        <input type="text" id="guest-name" placeholder="Seu Nome" maxlength="10">
+        <button onclick="entrarSala()">ENTRAR</button>
+        <div style="margin-top:20px; text-decoration:underline; font-size:0.8rem; opacity:0.6; cursor:pointer" onclick="location.href=location.href.split('?')[0]">Voltar</div>
+    </div>
+</div>
+
+<div id="screen-lobby" class="screen">
+    <h2>SALA DE ESPERA</h2>
+    <div style="background: rgba(255,255,255,0.1); padding: 10px; width: 90%; border-radius:5px;">
+        <input type="text" id="share-link" readonly onclick="this.select()" style="background:#fff; color:#000; font-size:0.8rem;">
+        <p style="font-size:0.8rem; margin:5px 0 0 0;">(Copie e envie)</p>
+    </div>
+    <div style="margin: 20px 0; width: 100%;">
+        <h3>Jogadores: <span id="player-count">0</span>/4</h3>
+        <ul id="player-list" style="list-style: none; padding: 0; font-size: 1.2rem;"></ul>
+    </div>
+    <button id="btn-start" onclick="iniciarJogo()" style="display:none; background:#28a745; color:white;">INICIAR JOGO</button>
+    <p id="lobby-wait" style="color:#aaa;">Aguardando Host...</p>
+</div>
+
+<div id="screen-game" class="screen" id="game-ui">
+    <div id="status-bar">
+        <div style="display:flex; justify-content:space-around; width:100%">
+            <span>VEZ: <b id="turn-display" style="color:#ffca28">...</b></span>
+            <span>MONTE: <b id="deck-count">0</b></span>
+        </div>
+        <div id="debug-msg">Aguardando início...</div>
+    </div>
+    
+    <div id="table-area">
+        <div id="board-layer">
+            </div>
+    </div>
+    
+    <div id="action-container">
+        <button id="btn-action" onclick="realizarAcaoExtra()">COMPRAR</button>
+    </div>
+
+    <div id="hand-area"></div>
+</div>
+
+<div id="modal">
+    <div id="modal-content">
+        <h2 id="winner-msg">FIM!</h2>
+        <button onclick="location.reload()">Sair</button>
+    </div>
+</div>
+
+<script>
+// --- VARIÁVEIS GLOBAIS ---
+let myId = null, hostId = null, peer = null, conn = null, connections = [], isHost = false;
+let myName = ""; 
+let gameState = { players: [], board: [], deck: [], turnIndex: 0, started: false, winner: null };
+
+// Função para mostrar mensagens na tela (Debug)
+function logMsg(msg) {
+    console.log(msg);
+    const el = document.getElementById('debug-msg');
+    if(el) el.innerText = msg;
+}
+
+// --- ÁUDIO SIMPLES ---
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(type) {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    
+    const now = audioCtx.currentTime;
+    if (type === 'place') { 
+        osc.frequency.setValueAtTime(600, now);
+        osc.frequency.exponentialRampToValueAtTime(100, now + 0.1);
+        gain.gain.setValueAtTime(0.3, now);
+        osc.start(); osc.stop(now + 0.1);
+    } else { 
+        osc.type = 'sine'; osc.frequency.setValueAtTime(400, now);
+        gain.gain.setValueAtTime(0.1, now); osc.start(); osc.stop(now + 0.3);
+    }
+}
+
+// --- INICIALIZAÇÃO URL ---
+const urlParams = new URLSearchParams(window.location.search);
+const roomParam = urlParams.get('room');
+if (roomParam) {
+    isHost = false; hostId = roomParam;
+    document.getElementById('host-controls').style.display = 'none';
+    document.getElementById('join-controls').style.display = 'block';
+    document.getElementById('room-id-display').innerText = "Mesa Encontrada";
+} else {
+    isHost = true; document.getElementById('host-controls').style.display = 'block';
+}
+
+// --- CONEXÃO PEERJS ---
+function criarSala() {
+    const name = document.getElementById('host-name').value.trim();
+    if(!name) return alert("Digite seu nome!");
+    myName = name;
+    
+    peer = new Peer(null, { debug: 1 });
+    peer.on('open', (id) => {
+        myId = id; hostId = id;
+        gameState.players.push({ id: myId, name: myName, hand: [] });
+        mostrarTela('screen-lobby'); atualizarLobby();
+        const link = window.location.href.split('?')[0] + "?room=" + id;
+        window.history.pushState({path: link}, '', link);
+        document.getElementById('share-link').value = link;
+        document.getElementById('btn-start').style.display = 'block';
+        document.getElementById('lobby-wait').style.display = 'none';
+        logMsg("Sala criada! Aguardando jogadores...");
+    });
+    peer.on('connection', c => { c.on('data', d => handleHost(c, d)); });
+}
+
+function entrarSala() {
+    const name = document.getElementById('guest-name').value.trim();
+    if(!name) return alert("Digite seu nome!");
+    myName = name;
+    
+    peer = new Peer(null, { debug: 1 });
+    peer.on('open', (id) => {
+        myId = id; conn = peer.connect(hostId);
+        conn.on('open', () => {
+            logMsg("Conectado! Enviando login...");
+            conn.send({ type: 'LOGIN', name: myName, id: myId });
+        });
+        conn.on('data', d => handleClient(d));
+    });
+}
+
+// --- LÓGICA HOST ---
+function handleHost(conn, data) {
+    if (data.type === 'LOGIN') {
+        if(gameState.started) return conn.send({type:'ERROR', msg:'Jogo já começou'});
+        connections.push(conn);
+        gameState.players.push({id: data.id, name: data.name, hand:[]});
+        conn.send({type:'LOGIN_OK', state:gameState});
+        broadcast();
+    } 
+    else if (data.type === 'PLAY') {
+        logMsg("Jogada recebida de " + data.id);
+        processarJogada(data.piece, data.side, data.id);
+    }
+    else if (data.type === 'EXTRA') processarExtra(data.id);
+}
+
+// --- LÓGICA CLIENTE ---
+function handleClient(data) {
+    if(data.type === 'ERROR') alert(data.msg);
+    else if(data.type === 'LOGIN_OK' || data.type === 'UPDATE') {
+        gameState = data.state;
+        if(gameState.started) { 
+            mostrarTela('screen-game'); 
+            requestAnimationFrame(renderGame); 
+        } else { 
+            mostrarTela('screen-lobby'); 
+            atualizarLobby(); 
+        }
+    }
+}
+
+function broadcast() {
+    connections.forEach(c => c.send({type:'UPDATE', state:gameState}));
+    if(gameState.started) { 
+        mostrarTela('screen-game'); 
+        requestAnimationFrame(renderGame); 
+    } else atualizarLobby();
+}
+
+// --- REGRAS DO JOGO ---
+function iniciarJogo() {
+    if(gameState.players.length < 2) return alert("Mínimo 2 jogadores!");
+    
+    let deck = [];
+    for(let i=0; i<=6; i++) for(let j=i; j<=6; j++) deck.push({v1:i, v2:j});
+    deck.sort(() => Math.random() - 0.5);
+    
+    gameState.players.forEach(p => p.hand = deck.splice(0,7));
+    gameState.deck = deck;
+    gameState.started = true; 
+    gameState.turnIndex = 0;
+    
+    logMsg("Jogo iniciado!");
+    mostrarTela('screen-game'); 
+    broadcast();
+}
+
+function processarJogada(piece, side, pid) {
+    if(gameState.players[gameState.turnIndex].id !== pid) {
+        logMsg("Erro: Não é a vez de " + pid);
+        return;
+    }
+    
+    let played = { ...piece };
+    let valid = false;
+    
+    if(gameState.board.length === 0) valid = true;
+    else {
+        const leftE = gameState.board[0].v1;
+        const rightE = gameState.board[gameState.board.length-1].v2;
+        
+        if(side === 'left') {
+            if(piece.v2 === leftE) valid = true;
+            else if(piece.v1 === leftE) { played = {v1:piece.v2, v2:piece.v1}; valid = true; }
+        } else {
+            if(piece.v1 === rightE) valid = true;
+            else if(piece.v2 === rightE) { played = {v1:piece.v2, v2:piece.v1}; valid = true; }
+        }
+    }
+
+    if(valid) {
+        if(side==='left' || gameState.board.length===0) gameState.board.unshift(played);
+        else gameState.board.push(played);
+
+        const p = gameState.players.find(pl => pl.id === pid);
+        // Remove da mão (procura a peça normal ou invertida)
+        const idx = p.hand.findIndex(h => (h.v1===piece.v1 && h.v2===piece.v2) || (h.v1===piece.v2 && h.v2===piece.v1));
+        if(idx > -1) p.hand.splice(idx,1);
+
+        logMsg("Peça jogada: " + played.v1 + "-" + played.v2);
+
+        if(p.hand.length === 0) { gameState.winner = p.name; finalizar(); }
+        else proximoTurno();
+    } else {
+        logMsg("Jogada inválida tentada!");
+    }
+}
+
+function processarExtra(pid) {
+    if(gameState.players[gameState.turnIndex].id !== pid) return;
+    const p = gameState.players.find(pl => pl.id === pid);
+    if(gameState.deck.length > 0) { 
+        p.hand.push(gameState.deck.pop()); 
+        logMsg("Jogador comprou peça");
+        broadcast(); 
+    }
+    else proximoTurno();
+}
+
+function proximoTurno() {
+    gameState.turnIndex = (gameState.turnIndex + 1) % gameState.players.length;
+    playSound('place'); 
+    broadcast();
+}
+function finalizar() { broadcast(); }
+
+// --- RENDERIZAÇÃO ROBUSTA ---
+
+function renderGame() {
+    const current = gameState.players[gameState.turnIndex];
+    document.getElementById('turn-display').innerText = current.name;
+    document.getElementById('deck-count').innerText = gameState.deck.length;
+    
+    if(current.id === myId) {
+        document.getElementById('turn-display').style.color = "#00ff00";
+        logMsg("SUA VEZ!");
+    } else {
+        document.getElementById('turn-display').style.color = "#ffca28";
+        logMsg("Vez de " + current.name);
+    }
+
+    renderBoard();
+    renderHand(current.id === myId);
+
+    // Botão de Ação
+    const me = gameState.players.find(p => p.id === myId);
+    let canPlay = false;
+    if(me) me.hand.forEach(h => { if(encaixa(h, gameState.board, 'left') || encaixa(h, gameState.board, 'right')) canPlay = true; });
+    
+    const btnBox = document.getElementById('action-container');
+    const btn = document.getElementById('btn-action');
+    if(current.id === myId && !canPlay && !gameState.winner) {
+        btnBox.style.display = 'block';
+        if(gameState.deck.length > 0) { btn.innerText = "COMPRAR"; btn.style.background = "#ff5722"; }
+        else { btn.innerText = "PASSAR"; btn.style.background = "#d32f2f"; }
+    } else {
+        btnBox.style.display = 'none';
+    }
+
+    if(gameState.winner) {
+        document.getElementById('modal').style.display = 'flex';
+        document.getElementById('winner-msg').innerText = gameState.winner + " VENCEU!";
+    }
+}
+
+function renderBoard() {
+    const container = document.getElementById('board-layer');
+    container.innerHTML = "";
+    
+    // Se vazio, reseta transform
+    if(gameState.board.length === 0) {
+        container.style.transform = "translate(-50%, -50%) scale(1)";
+        return;
+    }
+
+    const TILE_W = 40, TILE_H = 80, GAP = 4;
+    // Define limites para fazer a "Cobra"
+    const ROW_LIMIT = Math.min(window.innerWidth * 0.9, 700);
+
+    let x = 0, y = 0, direction = 1;
+    let minX = 0, maxX = 0, minY = 0, maxY = 0;
+
+    gameState.board.forEach((tile, idx) => {
+        const isDouble = (tile.v1 === tile.v2);
+        
+        // --- CÁLCULO DE POSIÇÃO ---
+        let visualRot = isDouble ? 0 : (direction === 1 ? 90 : 270);
+        let spaceTaken = isDouble ? (TILE_W + GAP) : (TILE_H + GAP);
+
+        // Previsão do próximo passo
+        let nextX = x + (spaceTaken * direction);
+        let overflow = (direction === 1 && nextX > ROW_LIMIT/2) || 
+                       (direction === -1 && nextX < -ROW_LIMIT/2);
+
+        if (overflow && idx > 0) { // Nunca quebra na primeira peça
+            y += (TILE_H + 30); // Desce a linha
+            direction *= -1;    // Inverte direção
+            x += (spaceTaken * direction); // Ajusta o X inicial da nova linha
+        }
+
+        // --- CRIAÇÃO DO ELEMENTO ---
+        const dom = document.createElement('div');
+        dom.className = 'tile';
+        dom.innerHTML = `<div class="face n${tile.v1}">${tile.v1}</div><div class="face n${tile.v2}">${tile.v2}</div>`;
+        
+        dom.style.left = x + "px";
+        dom.style.top = y + "px";
+        dom.style.transform = `translate(-50%, -50%) rotate(${visualRot}deg)`;
+        
+        container.appendChild(dom);
+
+        // --- CÁLCULO DOS LIMITES (BOUNDING BOX) ---
+        let hw = (isDouble ? TILE_W : TILE_H) / 2;
+        let hh = (isDouble ? TILE_H : TILE_W) / 2;
+        
+        minX = Math.min(minX, x - hw); maxX = Math.max(maxX, x + hw);
+        minY = Math.min(minY, y - hh); maxY = Math.max(maxY, y + hh);
+
+        // Avança para a próxima
+        x += (spaceTaken * direction);
+    });
+
+    // --- CENTRALIZAÇÃO E ZOOM ---
+    const totalW = (maxX - minX) + 80;
+    const totalH = (maxY - minY) + 120;
+    const viewW = document.getElementById('table-area').clientWidth || window.innerWidth;
+    const viewH = document.getElementById('table-area').clientHeight || window.innerHeight;
+
+    let scale = Math.min(1, Math.min(viewW / totalW, viewH / totalH));
+    if (scale <= 0.1 || isNaN(scale)) scale = 0.8; // Proteção contra zoom zero
+
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+
+    container.style.transform = `scale(${scale}) translate(${-centerX}px, ${-centerY}px)`;
+}
+
+function renderHand(isMyTurn) {
+    const div = document.getElementById('hand-area');
+    div.innerHTML = "";
+    const me = gameState.players.find(p => p.id === myId);
+    if(!me) return;
+
+    me.hand.forEach(tile => {
+        const dom = document.createElement('div');
+        dom.className = 'tile hand-tile';
+        dom.innerHTML = `<div class="face n${tile.v1}">${tile.v1}</div><div class="face n${tile.v2}">${tile.v2}</div>`;
+        
+        if(isMyTurn && (encaixa(tile, gameState.board, 'left') || encaixa(tile, gameState.board, 'right'))) {
+            dom.classList.add('valid-move');
+            dom.onclick = () => {
+                // Tenta jogar na direita primeiro, se falhar tenta esquerda
+                if(isHost) {
+                    processarJogada(tile, 'right', myId);
+                    // Timeout pequeno para tentar o outro lado se o primeiro falhou (Hack UI simples)
+                    setTimeout(() => processarJogada(tile, 'left', myId), 50);
+                } else {
+                    conn.send({type:'PLAY', piece:tile, side:'right', id:myId});
+                    setTimeout(() => conn.send({type:'PLAY', piece:tile, side:'left', id:myId}), 50);
+                }
+            };
+        }
+        div.appendChild(dom);
+    });
+}
+
+function encaixa(piece, board, side) {
+    if(board.length === 0) return true;
+    const edge = side==='left' ? board[0].v1 : board[board.length-1].v2;
+    return (piece.v1 === edge || piece.v2 === edge);
+}
+
+// Helpers UI
+function mostrarTela(id) { 
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active')); 
+    document.getElementById(id).classList.add('active'); 
+}
+function realizarAcaoExtra() { 
+    if(isHost) processarExtra(myId); 
+    else conn.send({type:'EXTRA', id:myId}); 
+}
+function atualizarLobby() {
+    document.getElementById('player-count').innerText = gameState.players.length;
+    const ul = document.getElementById('player-list'); ul.innerHTML="";
+    gameState.players.forEach(p => ul.innerHTML += `<li>${p.name} ${p.id===myId?'<small>(Você)</small>':''}</li>`);
+}
+
+// Reajusta se virar a tela
+window.onresize = () => { if(gameState.started) renderBoard(); };
+</script>
+</body>
+</html>
